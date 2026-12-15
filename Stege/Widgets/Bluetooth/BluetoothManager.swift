@@ -3,6 +3,7 @@ import CoreBluetooth
 import Darwin
 import Foundation
 import IOBluetooth
+import IOKit.ps
 
 /// A Bluetooth device, paired or merely in range.
 struct BluetoothDevice: Identifiable, Equatable {
@@ -12,8 +13,10 @@ struct BluetoothDevice: Identifiable, Equatable {
     let batteryLevel: Double?
     let isConnected: Bool
     let isPaired: Bool
-    /// What the device says it is, from its class of device record, so the row
-    /// can draw the right symbol without guessing from the name.
+    /// What the device says it is, from its class of device record, or for a
+    /// Low Energy device, which has none, from the category it reports on the
+    /// accessory power source list, so the row can draw the right symbol
+    /// without guessing from the name.
     var kind: Kind = .unknown
 
     enum Kind {
@@ -95,6 +98,9 @@ final class BluetoothManager: NSObject, ObservableObject {
     private let actionQueue = DispatchQueue(
         label: "stege.bluetooth.action", qos: .userInitiated)
     private var isReading = false
+    /// Which devices the accessory power source list is trusted for, see
+    /// `BluetoothAccessoryState`. Only touched on `queue`.
+    private var accessoryMemory = BluetoothAccessoryState.Memory()
     /// Set when a refresh is asked for while one is already in flight, so
     /// that request is not simply lost. A device reconnecting on its own
     /// right after `toggleConnection` fired its own read otherwise had
@@ -127,8 +133,9 @@ final class BluetoothManager: NSObject, ObservableObject {
     ///
     /// Connecting and disconnecting are delivered as notifications, so the
     /// timer no longer carries them. What it still covers has no notification
-    /// at all: the controller being switched on or off, and battery levels,
-    /// which macOS writes into its preferences without announcing.
+    /// at all: the controller being switched on or off, battery levels, and a
+    /// Low Energy device leaving the accessory power source list when
+    /// `IOBluetooth` misses its disconnect.
     private init(interval: TimeInterval = 30.0) {
         super.init()
         refresh()
@@ -207,6 +214,12 @@ final class BluetoothManager: NSObject, ObservableObject {
         // disconnect notification the way it has a global connect one.
         watchForDisconnect(of: device)
         resolvePendingToggle(for: device, shouldConnect: true)
+        if let address = device.addressString {
+            // Queued ahead of the read below, on the same serial queue.
+            queue.async { [weak self] in
+                self?.accessoryMemory.forget(address)
+            }
+        }
         refresh()
     }
 
@@ -285,7 +298,7 @@ final class BluetoothManager: NSObject, ObservableObject {
             // from its cached objects for a while after the radio goes down,
             // so asking it at all here means listing devices as connected to a
             // radio that is not running.
-            let connected = powered ? Self.connectedDevices() : []
+            let connected = powered ? self.connectedDevices() : []
 
             DispatchQueue.main.async {
                 self.finishReading()
@@ -436,21 +449,53 @@ final class BluetoothManager: NSObject, ObservableObject {
         }
     }
 
+    private static func kind(for category: BluetoothAccessoryState.Category)
+        -> BluetoothDevice.Kind
+    {
+        switch category {
+        case .pointing: return .pointing
+        case .keyboard: return .keyboard
+        case .headphones: return .headphones
+        }
+    }
+
     /// Every paired device, connected first and then by name, which is the
-    /// order the system's own list uses.
-    private static func connectedDevices() -> [BluetoothDevice] {
+    /// order the system's own list uses. Runs on `queue`, the only place
+    /// `accessoryMemory` is touched.
+    private func connectedDevices() -> [BluetoothDevice] {
         guard let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]
         else { return [] }
-        return
-            paired
-            .map { device in
-                BluetoothDevice(
-                    id: device.addressString ?? UUID().uuidString,
+        let reported = paired.map { device in
+            (
+                device: device,
+                state: BluetoothAccessoryState.Device(
+                    address: device.addressString ?? UUID().uuidString,
                     name: device.name ?? device.addressString ?? "Unknown",
-                    batteryLevel: batteryLevel(for: device),
-                    isConnected: device.isConnected(),
+                    reportsConnected: device.isConnected(),
+                    hasClassOfDevice: device.classOfDevice != 0)
+            )
+        }
+        let resolutions = BluetoothAccessoryState.resolve(
+            reported.map(\.state), accessories: Self.accessories(),
+            memory: &accessoryMemory)
+        return
+            reported
+            .map { device, state -> BluetoothDevice in
+                let resolution = resolutions[state.address]
+                var kind = Self.kind(of: device)
+                if kind == .unknown, let category = resolution?.category {
+                    kind = Self.kind(for: category)
+                }
+                let batteryLevel: Double? =
+                    resolution?.batteryLevel ?? Self.batteryLevel(for: device)
+                return BluetoothDevice(
+                    id: state.address,
+                    name: state.name,
+                    batteryLevel: batteryLevel,
+                    isConnected: resolution?.isConnected
+                        ?? state.reportsConnected,
                     isPaired: true,
-                    kind: kind(of: device))
+                    kind: kind)
             }
             .sorted {
                 $0.isConnected == $1.isConnected
@@ -458,6 +503,61 @@ final class BluetoothManager: NSObject, ObservableObject {
                         == .orderedAscending
                     : $0.isConnected
             }
+    }
+
+    private typealias CopyPowerSourcesByType =
+        @convention(c) (Int32) -> Unmanaged<CFTypeRef>?
+
+    /// The accessory power source type, the list `pmset -g accps` prints.
+    private static let accessoryPowerSourceType: Int32 = 4
+
+    /// Looked up once, the same as `setControllerPowerState`: `IOKit` exports
+    /// it, but no public header declares it.
+    private static let copyPowerSourcesByType: CopyPowerSourcesByType? = {
+        guard
+            let handle = dlopen(
+                "/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
+            let symbol = dlsym(handle, "IOPSCopyPowerSourcesByType")
+        else { return nil }
+        return unsafeBitCast(symbol, to: CopyPowerSourcesByType.self)
+    }()
+
+    /// The Bluetooth entries of the accessory power source list, or nil when
+    /// the list cannot be read at all, which `BluetoothAccessoryState.resolve`
+    /// treats differently from an empty one.
+    private static func accessories() -> [BluetoothAccessoryState.Accessory]? {
+        guard let copy = copyPowerSourcesByType,
+            let snapshot = copy(accessoryPowerSourceType)?.takeRetainedValue(),
+            let sources = IOPSCopyPowerSourcesList(snapshot)?
+                .takeRetainedValue() as? [CFTypeRef]
+        else { return nil }
+
+        return sources.compactMap { source in
+            guard
+                let description = IOPSGetPowerSourceDescription(
+                    snapshot, source)?.takeUnretainedValue() as? [String: Any],
+                // A USB accessory with the same name as a paired device would
+                // otherwise vouch for it.
+                let transport = description[kIOPSTransportTypeKey as String]
+                    as? String,
+                transport.contains("Bluetooth"),
+                let name = description[kIOPSNameKey as String] as? String
+            else { return nil }
+
+            var level: Double?
+            if let current = description[kIOPSCurrentCapacityKey as String]
+                as? Int,
+                let maximum = description[kIOPSMaxCapacityKey as String] as? Int
+            {
+                level = BluetoothAccessoryState.level(
+                    current: current, maximum: maximum)
+            }
+            // No public constant names this key.
+            let category = (description["Accessory Category"] as? String)
+                .flatMap(BluetoothAccessoryState.Category.init)
+            return BluetoothAccessoryState.Accessory(
+                name: name, level: level, category: category)
+        }
     }
 
     // MARK: - Acting on a device
@@ -675,11 +775,14 @@ final class BluetoothManager: NSObject, ObservableObject {
         isScanning = false
     }
 
-    /// Battery level, where the device publishes one.
+    /// Battery level from the Bluetooth preferences, for a device the accessory
+    /// power source list gives none for.
     ///
-    /// There is no public API for this. macOS stores it per device address under
-    /// the Bluetooth preferences domain, which is readable without any
-    /// permission, and absent for devices that do not report a level.
+    /// There is no public API for this. Older macOS releases store it per
+    /// device address under the Bluetooth preferences domain, which is readable
+    /// without any permission. On macOS 26.7.3 that domain held no levels for
+    /// devices that were reporting one, so there the accessory list is the
+    /// only source.
     private static func batteryLevel(for device: IOBluetoothDevice) -> Double? {
         guard let address = device.addressString?.replacingOccurrences(
             of: ":", with: "-").lowercased(),
