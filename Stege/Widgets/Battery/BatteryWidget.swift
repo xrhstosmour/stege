@@ -126,9 +126,9 @@ struct BatteryWidget: View {
     /// bar's own foreground like every other mark in the row.
     private var fillColor: Color {
         switch state {
-        case .charging: return .green
-        case .critical: return .red
-        case .warning: return .orange
+        case .charging: return BarStyle.positive
+        case .critical: return BarStyle.critical
+        case .warning: return BarStyle.caution
         case .normal: return Color("Foreground Outside")
         }
     }

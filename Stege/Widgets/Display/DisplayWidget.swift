@@ -143,7 +143,7 @@ struct DisplayPopup: View {
                     Image(systemName: "moon.circle.fill")
                         .font(.system(size: PopupStyle.bodySize))
                         .foregroundStyle(
-                            manager.isNightShiftOn ? Color.orange : .secondary
+                            manager.isNightShiftOn ? BarStyle.caution : .secondary
                         )
                         .frame(width: PopupStyle.iconColumn)
                     Text("Night Shift")
@@ -176,7 +176,7 @@ struct DisplayPopup: View {
                         Image(systemName: "sun.max.circle.fill")
                             .font(.system(size: PopupStyle.bodySize))
                             .foregroundStyle(
-                                manager.isTrueToneOn ? Color.blue : .secondary
+                                manager.isTrueToneOn ? BarStyle.info : .secondary
                             )
                             .frame(width: PopupStyle.iconColumn)
                         Text("True Tone")
@@ -193,7 +193,7 @@ struct DisplayPopup: View {
             if let failure = manager.failure {
                 Text(failure)
                     .font(.system(size: PopupStyle.captionSize))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BarStyle.caution)
                     .fixedSize(horizontal: false, vertical: true)
                     .popupStaticRow()
             }

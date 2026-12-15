@@ -61,7 +61,7 @@ struct NetworkPopup: View {
         PopupPowerRow(state: viewModel.isPoweredOn ? viewModel.ssid : "Off") {
             Image(systemName: wifiSymbol)
                 .font(.system(size: PopupStyle.bodySize))
-                .foregroundStyle(isConnected ? Color.blue : .secondary)
+                .foregroundStyle(isConnected ? BarStyle.info : .secondary)
         } trailing: {
             if viewModel.isSwitchingPower {
                 ProgressView().controlSize(.mini)
@@ -153,7 +153,7 @@ struct NetworkPopup: View {
             if let failure = viewModel.joinFailure, promptingFor == nil {
                 Text(failure)
                     .font(.system(size: PopupStyle.captionSize))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BarStyle.caution)
                     .fixedSize(horizontal: false, vertical: true)
                     .popupStaticRow()
             }
@@ -210,7 +210,7 @@ struct NetworkPopup: View {
             if let failure = viewModel.joinFailure {
                 Text(failure)
                     .font(.system(size: PopupStyle.captionSize))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BarStyle.caution)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

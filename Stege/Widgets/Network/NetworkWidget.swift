@@ -119,16 +119,16 @@ struct NetworkWidget: View {
                 .foregroundColor(Color("Foreground Outside"))
         case .connecting:
             return Image(systemName: "wifi")
-                .foregroundColor(.yellow)
+                .foregroundColor(BarStyle.caution)
         case .connectedWithoutInternet:
             return Image(systemName: "wifi.exclamationmark")
-                .foregroundColor(.yellow)
+                .foregroundColor(BarStyle.caution)
         case .disconnected:
             return Image(systemName: "wifi.slash")
                 .foregroundColor(.gray)
         case .disabled:
             return Image(systemName: "wifi.slash")
-                .foregroundColor(.red)
+                .foregroundColor(BarStyle.critical)
         case .notSupported:
             return Image(systemName: "wifi.exclamationmark")
                 .foregroundColor(.gray)
@@ -142,13 +142,13 @@ struct NetworkWidget: View {
                 .foregroundColor(.primary)
         case .connectedWithoutInternet:
             return Image(systemName: "network")
-                .foregroundColor(.yellow)
+                .foregroundColor(BarStyle.caution)
         case .connecting:
             return Image(systemName: "network.slash")
-                .foregroundColor(.yellow)
+                .foregroundColor(BarStyle.caution)
         case .disconnected:
             return Image(systemName: "network.slash")
-                .foregroundColor(.red)
+                .foregroundColor(BarStyle.critical)
         case .disabled, .notSupported:
             return Image(systemName: "questionmark.circle")
                 .foregroundColor(.gray)

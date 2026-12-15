@@ -286,7 +286,7 @@ struct AudioPopup: View {
         } else if let failure = playing.failure {
             Text(failure)
                 .font(.system(size: PopupStyle.captionSize))
-                .foregroundStyle(.orange)
+                .foregroundStyle(BarStyle.caution)
                 .fixedSize(horizontal: false, vertical: true)
                 .popupStaticRow()
         }
@@ -358,7 +358,7 @@ struct AudioPopup: View {
                 // in a row that already has three.
                 Image(systemName: symbol)
                     .font(.system(size: PopupStyle.bodySize))
-                    .foregroundStyle(isMuted ? Color.red : Color.primary)
+                    .foregroundStyle(isMuted ? BarStyle.critical : Color.primary)
                     .frame(width: PopupStyle.iconColumn)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: toggleMute)

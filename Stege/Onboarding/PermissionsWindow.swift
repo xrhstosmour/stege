@@ -90,7 +90,7 @@ struct PermissionsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(BarStyle.caution)
                         .frame(width: 20)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -125,7 +125,7 @@ struct PermissionsView: View {
                     ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
             )
             .font(.system(size: 15))
-            .foregroundStyle(item.isGranted ? Color.green : Color.orange)
+            .foregroundStyle(item.isGranted ? BarStyle.positive : BarStyle.caution)
             .frame(width: 20)
 
             VStack(alignment: .leading, spacing: 2) {

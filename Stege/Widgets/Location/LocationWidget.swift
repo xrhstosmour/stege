@@ -17,7 +17,7 @@ struct LocationWidget: View {
 
     var body: some View {
         Circle()
-            .fill(Color.blue)
+            .fill(BarStyle.info)
             .frame(width: diameter, height: diameter)
             .opacity(manager.isLocationInUse ? 1 : 0)
             // Fully transparent when idle, so hovering it then shouldn't
