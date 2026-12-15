@@ -61,6 +61,22 @@ enum RevealFilter {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Where the `hidden` list lives in the configuration file.
+    static let hiddenKey = "widgets.default.reveal.hidden"
+
+    /// The `hidden` list with `entry` added, as a TOML array, built from the
+    /// file's own text.
+    ///
+    /// Not from the list the widget holds, which is a copy from the last
+    /// reload. Two hides made before that reload would each start from the
+    /// same old list, and the second write would drop the first one's entry.
+    /// An entry already there, however it is spelled, is not added twice.
+    static func hidden(adding entry: String, to text: String) -> String {
+        let current = TOMLReader.strings(in: text, key: hiddenKey)
+        let present = normalisedSet(current).contains(normalised(entry))
+        return tomlArray(present ? current : current + [entry])
+    }
+
     /// The list as a TOML array, ready to be written back to the file.
     ///
     /// Escaped, because these are names rather than identifiers and a name can

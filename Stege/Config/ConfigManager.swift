@@ -11,6 +11,7 @@ final class ConfigManager: ObservableObject {
     private var fileWatchSource: DispatchSourceFileSystemObject?
     private var fileDescriptor: CInt = -1
     private var configFilePath: String?
+    private let fileEditor = SerialFileEditor()
 
     private init() {
         loadOrCreateConfigIfNeeded()
@@ -344,33 +345,32 @@ final class ConfigManager: ObservableObject {
     /// thread: the file is small and the cost is usually negligible, but
     /// there is no reason to block a button press on disk I/O.
     func updateConfigValue(key: String, rawValue: String) {
+        updateConfigValue(key: key, rawValue: { _ in rawValue })
+    }
+
+    /// Same, with the value built from the file's text as it is when the edit
+    /// runs. For a value that depends on what the file holds, such as an entry
+    /// added to a list: built from the in-memory `config` instead, two quick
+    /// edits would both start from the same old list and the second would
+    /// drop the first one's change.
+    func updateConfigValue(key: String, rawValue: @escaping (String) -> String) {
         guard let path = configFilePath else {
             Log.configuration.error("No configuration file path is set")
             return
         }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            do {
-                let currentText = try String(
-                    contentsOfFile: path, encoding: .utf8)
-                let updatedText = TOMLWriter.setting(
-                    currentText, key: key, rawValue: rawValue)
-                // Atomically, because this is the user's own file and it is
-                // rewritten whole. A failure part way through a direct write
-                // leaves it truncated, and the file watcher would then reload
-                // whatever fragment survived. Writing to a temporary file and
-                // renaming means the file on disk is only ever the old one or
-                // the new one.
-                try updatedText.write(
-                    toFile: path, atomically: true, encoding: .utf8)
-                DispatchQueue.main.async {
-                    self.parseConfigFile(at: path)
+        fileEditor.edit(
+            path: path,
+            transform: { TOMLWriter.setting($0, key: key, rawValue: rawValue) },
+            completion: { [weak self] error in
+                if let error {
+                    Log.configuration.error(
+                        "Could not update the configuration: \(error.localizedDescription, privacy: .public)")
+                    return
                 }
-            } catch {
-                Log.configuration.error(
-                    "Could not update the configuration: \(error.localizedDescription, privacy: .public)")
-            }
-        }
+                DispatchQueue.main.async {
+                    self?.parseConfigFile(at: path)
+                }
+            })
     }
 
     func globalWidgetConfig(for widgetId: String) -> ConfigData {
