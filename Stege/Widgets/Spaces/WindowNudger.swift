@@ -17,6 +17,9 @@ final class WindowNudger {
     static let shared = WindowNudger()
 
     private var observers: [pid_t: AXObserver] = [:]
+    /// Applications whose observer is being made on `queue`, so a second
+    /// launch notification does not start another and a terminate can cancel.
+    private var pending: Set<pid_t> = []
     private var isRunning = false
     private var isWatchingTrust = false
 
@@ -79,6 +82,7 @@ final class WindowNudger {
     private func stop() {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         for pid in Array(observers.keys) { unobserve(pid) }
+        pending.removeAll()
     }
 
     @objc private func applicationLaunched(_ notification: Notification) {
@@ -97,13 +101,41 @@ final class WindowNudger {
         unobserve(application.processIdentifier)
     }
 
+    /// Registering is three round trips into the application, each bounded by
+    /// the messaging timeout set in `start`, so a slow one held the main
+    /// thread for up to about 0.75 s, once per application while `start` walks
+    /// them all. The registration runs on `queue` and only the result comes
+    /// back here. `observers` and `pending` are touched on the main thread
+    /// alone, so start, stop, launch and terminate cannot race.
     private func observe(_ application: NSRunningApplication) {
         let pid = application.processIdentifier
         guard application.activationPolicy == .regular,
             pid != ProcessInfo.processInfo.processIdentifier,
-            observers[pid] == nil
+            observers[pid] == nil, !pending.contains(pid)
         else { return }
 
+        pending.insert(pid)
+        let name = application.bundleIdentifier ?? "unknown"
+        queue.async { [weak self] in
+            let observer = Self.makeObserver(pid: pid, name: name)
+            DispatchQueue.main.async { self?.attach(observer, to: pid) }
+        }
+    }
+
+    /// Keeps the observer only if `pid` is still wanted. A terminate or a stop
+    /// that arrived while it was being made removed `pending`, and the observer
+    /// is dropped here instead of being left behind with nothing to remove it.
+    /// The run loop source goes on the main run loop so the callbacks arrive
+    /// where they always have.
+    private func attach(_ observer: AXObserver?, to pid: pid_t) {
+        guard pending.remove(pid) != nil, let observer else { return }
+        CFRunLoopAddSource(
+            CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer),
+            .defaultMode)
+        observers[pid] = observer
+    }
+
+    private static func makeObserver(pid: pid_t, name: String) -> AXObserver? {
         var created: AXObserver?
         let callback: AXObserverCallback = { _, element, _, _ in
             WindowNudger.shared.schedule(element)
@@ -111,9 +143,9 @@ final class WindowNudger {
         let result = AXObserverCreate(pid, callback, &created)
         guard result == .success, let observer = created else {
             Log.spaces.debug(
-                "no window observer for \(application.bundleIdentifier ?? "unknown", privacy: .public), error \(result.rawValue, privacy: .public)"
+                "no window observer for \(name, privacy: .public), error \(result.rawValue, privacy: .public)"
             )
-            return
+            return nil
         }
 
         let element = AXUIElementCreateApplication(pid)
@@ -134,16 +166,14 @@ final class WindowNudger {
             || activatedResult != .success
         {
             Log.spaces.debug(
-                "window notifications refused by \(application.bundleIdentifier ?? "unknown", privacy: .public), created \(createdResult.rawValue, privacy: .public), focused \(focusedResult.rawValue, privacy: .public), activated \(activatedResult.rawValue, privacy: .public)"
+                "window notifications refused by \(name, privacy: .public), created \(createdResult.rawValue, privacy: .public), focused \(focusedResult.rawValue, privacy: .public), activated \(activatedResult.rawValue, privacy: .public)"
             )
         }
-        CFRunLoopAddSource(
-            CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer),
-            .defaultMode)
-        observers[pid] = observer
+        return observer
     }
 
     private func unobserve(_ pid: pid_t) {
+        pending.remove(pid)
         guard let observer = observers.removeValue(forKey: pid) else { return }
         CFRunLoopRemoveSource(
             CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer),
