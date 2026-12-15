@@ -170,10 +170,12 @@ final class DisplayManager: ObservableObject {
             kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != 0 else { return false }
         defer { IOObjectRelease(root) }
+        // Taken once: each `takeRetainedValue()` releases, and a second one on
+        // the same value is a double release.
         let value = IORegistryEntryCreateCFProperty(
-            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
-        return (value?.takeRetainedValue() as? Bool) == true
-            || (value?.takeRetainedValue() as? Int) == 1
+            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue()
+        return (value as? Bool) == true || (value as? Int) == 1
     }
 
     /// The name macOS shows in System Settings, where it publishes one.
