@@ -1,0 +1,1 @@
+../../../Stege/Core/IconCrop.swift
