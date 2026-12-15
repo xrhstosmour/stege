@@ -318,12 +318,11 @@ final class WindowNudger {
     }
 
     private static func frame(of window: AXUIElement) -> CGRect? {
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard let positionValue = value(kAXPositionAttribute, of: window),
-            let sizeValue = value(kAXSizeAttribute, of: window),
-            AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
-            AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        guard
+            let position = AccessibilityValue.point(
+                value(kAXPositionAttribute, of: window)),
+            let size = AccessibilityValue.size(
+                value(kAXSizeAttribute, of: window))
         else { return nil }
         return CGRect(origin: position, size: size)
     }
