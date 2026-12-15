@@ -342,7 +342,7 @@ struct CalendarMonthView: View {
                 if saveFailed {
                     Text("Could not save to that calendar")
                         .font(.system(size: 11))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BarStyle.caution)
                 }
             }
         }

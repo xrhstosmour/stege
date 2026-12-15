@@ -25,8 +25,9 @@ enum CalendarAccountStyle {
         red: 0.000, green: 0.471, blue: 0.831)  // #0078D4
 
     /// Apple ships no brand colour to borrow, so its calendars are drawn the
-    /// way the rest of the bar is: one neutral mark.
-    private static let apple = Color.white.opacity(0.85)
+    /// way the rest of the bar is: one neutral mark. The bar's ink rather than
+    /// white, which came out near invisible on the light theme's surface.
+    private static let apple = BarStyle.ink
 
     static func account(for calendar: EKCalendar) -> CalendarAccount {
         CalendarAccount.of(
