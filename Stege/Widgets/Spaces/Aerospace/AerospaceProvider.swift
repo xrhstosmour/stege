@@ -99,21 +99,17 @@ class AerospaceSpacesProvider: SpacesProvider, SwitchableSpacesProvider {
             )
             return nil
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
         do {
-            try process.run()
+            return try SubprocessRunner.run(
+                executablePath: executablePath, arguments: arguments)
+        } catch SubprocessRunner.Failure.timedOut {
+            Log.spaces.error("aerospace did not answer in time, stopped waiting for it")
+            return nil
         } catch {
             Log.spaces.error(
                 "aerospace could not be run: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return data
     }
 
     private func fetchWindows() -> [AeroWindow]? {
