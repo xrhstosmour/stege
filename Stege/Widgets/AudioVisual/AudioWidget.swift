@@ -262,17 +262,22 @@ struct AudioPopup: View {
 
                 HStack(spacing: 4) {
                     Spacer(minLength: 0)
-                    PopupIconButton(symbol: "backward.fill") {
+                    PopupIconButton(
+                        symbol: "backward.fill", label: "Previous track"
+                    ) {
                         playing.previousTrack()
                     }
                     PopupIconButton(
                         symbol: song.state == .playing
                             ? "pause.fill" : "play.fill",
+                        label: song.state == .playing ? "Pause" : "Play",
                         size: 14
                     ) {
                         playing.togglePlayPause()
                     }
-                    PopupIconButton(symbol: "forward.fill") {
+                    PopupIconButton(
+                        symbol: "forward.fill", label: "Next track"
+                    ) {
                         playing.nextTrack()
                     }
                     Spacer(minLength: 0)
@@ -356,13 +361,16 @@ struct AudioPopup: View {
                 // The glyph is the mute button. macOS puts mute on the same
                 // icon, and a separate switch for it would be a fourth control
                 // in a row that already has three.
-                Image(systemName: symbol)
-                    .font(.system(size: PopupStyle.bodySize))
-                    .foregroundStyle(isMuted ? BarStyle.critical : Color.primary)
-                    .frame(width: PopupStyle.iconColumn)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: toggleMute)
-                    .help(isMuted ? "Unmute" : "Mute")
+                Button(action: toggleMute) {
+                    Image(systemName: symbol)
+                        .font(.system(size: PopupStyle.bodySize))
+                        .foregroundStyle(isMuted ? BarStyle.critical : Color.primary)
+                        .frame(width: PopupStyle.iconColumn)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isMuted ? "Unmute" : "Mute")
+                .accessibilityLabel(isMuted ? "Unmute" : "Mute")
 
                 if let level {
                     // Live while muted. Dragging it up is how the sound comes

@@ -43,26 +43,30 @@ struct NotificationsWidget: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "bell")
-                .barGlyphBox(widest: "bell")
-            // A dot for anything unread, the way every notification icon
-            // anywhere says there is something to look at.
-            .overlay(alignment: .topTrailing) {
-                if centre.hasAny {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 5, height: 5)
-                        .offset(x: 3, y: -1)
-                }
-            }
-            .contentShape(Rectangle())
-            .background(.black.opacity(0.001))
-            .help(helpText)
-            .onTapGesture {
+            Button {
                 MenuBarPopup.show(rect: rect, id: "notifications") {
                     NotificationsPopup(centre: centre)
                 }
+            } label: {
+                Image(systemName: "bell")
+                    .barGlyphBox(widest: "bell")
+                    // A dot for anything unread, the way every notification
+                    // icon anywhere says there is something to look at.
+                    .overlay(alignment: .topTrailing) {
+                        if centre.hasAny {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 5, height: 5)
+                                .offset(x: 3, y: -1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .background(.black.opacity(0.001))
             }
+            .buttonStyle(.plain)
+            .help(helpText)
+            .accessibilityLabel("Show notifications")
+            .accessibilityValue(helpText)
 
             if showControlCentre {
                 control(

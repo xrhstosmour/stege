@@ -281,23 +281,27 @@ struct PopupRefresh: View {
 /// labelled row would be three lines for what reads as one control.
 struct PopupIconButton: View {
     let symbol: String
+    /// What the control does, for VoiceOver. A symbol alone says nothing.
+    let label: String
     var size: CGFloat = 12
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size, weight: .medium))
-            .frame(width: 24, height: 24)
-            .background(
-                Circle().fill(isHovered ? BarStyle.hoverFill : .clear)
-            )
-            .foregroundStyle(Color.primary)
-            .contentShape(Circle())
-            .onHover { isHovered = $0 }
-            .animation(BarStyle.hoverAnimation, value: isHovered)
-            .onTapGesture(perform: action)
-            .accessibilityAddTraits(.isButton)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .medium))
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle().fill(isHovered ? BarStyle.hoverFill : .clear)
+                )
+                .foregroundStyle(Color.primary)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(BarStyle.hoverAnimation, value: isHovered)
+        .accessibilityLabel(label)
     }
 }
 
