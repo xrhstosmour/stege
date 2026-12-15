@@ -290,11 +290,12 @@ struct PopupIconButton: View {
             .font(.system(size: size, weight: .medium))
             .frame(width: 24, height: 24)
             .background(
-                Circle().fill(isHovered ? Color.accentColor : .clear)
+                Circle().fill(isHovered ? BarStyle.hoverFill : .clear)
             )
-            .foregroundStyle(isHovered ? Color.white : Color.primary)
+            .foregroundStyle(Color.primary)
             .contentShape(Circle())
             .onHover { isHovered = $0 }
+            .animation(BarStyle.hoverAnimation, value: isHovered)
             .onTapGesture(perform: action)
             .accessibilityAddTraits(.isButton)
     }
