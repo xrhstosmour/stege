@@ -140,6 +140,7 @@ final class AudioManager: ObservableObject {
     init() {
         refresh()
         observeDefaultDeviceChanges()
+        observeDeviceListChanges()
         observeCurrentDevices()
     }
 
@@ -520,6 +521,31 @@ final class AudioManager: ObservableObject {
                 self.observeCurrentDevices()
             }
         }
+    }
+
+    /// A device that appears or goes away without taking the default with it,
+    /// such as an `AirPlay` receiver, a second interface or headphones macOS
+    /// does not switch to, posts only this. Only the two lists are re-read: the
+    /// default device and its per-device listeners are untouched, and a
+    /// vanished default posts its own default device change, which already
+    /// rebuilds them. Registered on the system object, so it survives
+    /// `removeDeviceListeners` and comes down in `removeListeners` with the
+    /// default device ones.
+    private func observeDeviceListChanges() {
+        addListener(
+            to: AudioObjectID(kAudioObjectSystemObject),
+            selector: kAudioHardwarePropertyDevices,
+            scope: kAudioObjectPropertyScopeGlobal
+        ) { [weak self] in self?.refreshDevices() }
+    }
+
+    /// Publishes only a list that differs, so a notification that changed
+    /// nothing in a direction does not redraw the picker.
+    private func refreshDevices() {
+        let output = Self.devices(input: false)
+        if output != outputDevices { outputDevices = output }
+        let input = Self.devices(input: true)
+        if input != inputDevices { inputDevices = input }
     }
 
     /// Listeners are attached to the devices themselves, so they have to be
