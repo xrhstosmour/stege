@@ -296,11 +296,12 @@ final class DisplayManager: ObservableObject {
         if !display.isBuiltIn {
             Self.externalBrightness[display.id] = clamped
             store(clamped, on: display)
-            // The write waits on the monitor, so it does not belong in front of
-            // a slider being dragged.
-            DispatchQueue.global(qos: .userInitiated).async {
-                DisplayDataChannel.setBrightness(clamped, on: display.id)
-            }
+            // Called here, on the thread the slider steps arrive on, and not
+            // from a global queue: two steps handed to separate threads can
+            // reach the coalescer out of order and leave the monitor one step
+            // off the slider. It returns at once, the write itself runs on the
+            // channel's own queue.
+            DisplayDataChannel.setBrightness(clamped, on: display.id)
             return
         }
         guard let set = Self.setBrightnessFunction else {

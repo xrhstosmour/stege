@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import IOKit
+import os
 
 /// Brightness on an external monitor, over the cable.
 ///
@@ -30,23 +31,69 @@ enum DisplayDataChannel {
 
     // MARK: - Reading and writing
 
+    /// Every DDC exchange and both caches live on this one queue. Slider steps
+    /// used to write the caches from whichever global thread they landed on,
+    /// which corrupts a Swift `Dictionary`, and let two I2C writes for one
+    /// display overlap so the monitor could end on an older level than the
+    /// slider.
+    private static let queue = DispatchQueue(
+        label: "stege.display-data-channel", qos: .userInitiated)
+
+    /// Writes waiting behind the one in flight. Behind its own lock rather than
+    /// `queue`, because `queue` is busy for the whole write and a value handed
+    /// to it would only run after, one write per step, which is what
+    /// coalescing exists to avoid.
+    private static let writes = OSAllocatedUnfairLock(
+        initialState: LatestValueCoalescer<CGDirectDisplayID, Float>())
+
     /// 0 to 1, or nil when the monitor does not answer.
+    ///
+    /// Blocks until the queue reaches it, so call it off the main thread.
     static func brightness(of id: CGDirectDisplayID) -> Float? {
-        guard let service = service(for: id) else { return nil }
-        guard let (current, maximum) = readLuminance(service), maximum > 0 else {
-            return nil
+        queue.sync {
+            guard let service = service(for: id) else { return nil }
+            guard let (current, maximum) = readLuminance(service), maximum > 0
+            else { return nil }
+            return Float(current) / Float(maximum)
         }
-        return Float(current) / Float(maximum)
     }
 
-    /// Returns whether the monitor took it.
+    /// Returns at once. A value set while a write for the same display is in
+    /// flight replaces the one waiting, so a fast drag sends a few writes and
+    /// ends on the last value.
+    static func setBrightness(_ value: Float, on id: CGDirectDisplayID) {
+        guard let first = writes.withLock({ $0.submit(value, for: id) })
+        else { return }
+        send(first, on: id)
+    }
+
+    /// One write per queue turn, so another display's work is not held up
+    /// behind a drag that keeps producing values.
+    private static func send(_ value: Float, on id: CGDirectDisplayID) {
+        queue.async {
+            transmit(value, on: id)
+            guard let next = writes.withLock({ $0.finish(for: id) })
+            else { return }
+            send(next, on: id)
+        }
+    }
+
+    /// Only ever called on `queue`.
     @discardableResult
-    static func setBrightness(_ value: Float, on id: CGDirectDisplayID) -> Bool {
+    private static func transmit(
+        _ value: Float, on id: CGDirectDisplayID
+    ) -> Bool {
         guard let service = service(for: id), let write else { return false }
         // The scale the monitor reports, not a fixed 0 to 100. Most report 100
-        // but the standard does not require it.
-        let maximum = maximums[id] ?? readLuminance(service)?.1 ?? 100
-        maximums[id] = maximum
+        // but the standard does not require it. Read once per display, and not
+        // stored again on every step.
+        let maximum: Int
+        if let cached = maximums[id] {
+            maximum = cached
+        } else {
+            maximum = readLuminance(service)?.1 ?? 100
+            maximums[id] = maximum
+        }
         var request = DisplayDataChannelMessage.writeRequest(
             value: DisplayDataChannelMessage.level(
                 for: value, maximum: maximum))
@@ -92,9 +139,12 @@ enum DisplayDataChannel {
     nonisolated(unsafe) private static var services:
         [CGDirectDisplayID: CFTypeRef] = [:]
 
+    /// Through `queue`, so it cannot clear a cache in the middle of a write.
     static func forget() {
-        services.removeAll()
-        maximums.removeAll()
+        queue.async {
+            services.removeAll()
+            maximums.removeAll()
+        }
     }
 
     private static func service(for id: CGDirectDisplayID) -> CFTypeRef? {
