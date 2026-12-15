@@ -16,6 +16,26 @@ struct DisplayInfo: Identifiable, Equatable {
     let resolution: CGSize
 }
 
+/// What is read about one display off the main thread. `DisplayInfo` adds the
+/// name, which comes from `NSScreen` and so has to be looked up on main.
+private struct DisplayRecord {
+    let id: CGDirectDisplayID
+    let isBuiltIn: Bool
+    let brightness: Float?
+    let resolution: CGSize
+}
+
+/// Everything one refresh reads.
+private struct Reading {
+    let records: [DisplayRecord]
+    let isMirrored: Bool
+    let isLidClosed: Bool
+    let isNightShiftOn: Bool
+    let nightShiftStrength: Float
+    let isTrueToneAvailable: Bool
+    let isTrueToneOn: Bool
+}
+
 /// One resolution a display will accept.
 struct DisplayMode: Identifiable, Equatable {
     /// The size in points, which is what System Settings lists and what
@@ -84,7 +104,29 @@ final class DisplayManager: ObservableObject {
     private var timer: Timer?
     private var screenParametersObserver: NSObjectProtocol?
 
+    /// Where every call to the brightness daemon runs, reads and writes alike.
+    /// Night Shift and True Tone go through it, and a daemon that stops
+    /// answering must hang this queue, never the bar. One serial queue also
+    /// keeps a write ahead of the readback that follows it.
+    private let queue = DispatchQueue(label: "stege.display", qos: .utility)
+    /// Main thread only, like everything below it.
+    private var isReading = false
+    /// Set by a caller that needs a read after one it cannot join, such as a
+    /// resolution change made while a tick was in flight, so that read started
+    /// before the change. A tick that finds a read running just skips.
+    private var isRefreshPending = false
+    /// Counts the writes made here. A read that started before a write holds
+    /// the old value, and assigning it would send a slider back under the
+    /// pointer, so it is dropped.
+    private var writeCount = 0
+
     private init() {
+        // Only the lid is read on main. `NotificationCenterReader` drops the
+        // first value of `$isLidClosed` as "the state at launch", which only
+        // holds if the state is already there when it subscribes. It is
+        // IOKit, so it never waits on the brightness daemon, and the rest
+        // fills in from the first read below.
+        isLidClosed = Self.readLidClosed()
         refresh()
         // Brightness moves from the keyboard and from ambient light without
         // telling anyone, so the popup would sit on a stale number. Only while
@@ -112,7 +154,7 @@ final class DisplayManager: ObservableObject {
     func startPolling() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
-            [weak self] _ in self?.refresh()
+            [weak self] _ in self?.read(skippingIfBusy: true)
         }
     }
 
@@ -123,17 +165,82 @@ final class DisplayManager: ObservableObject {
 
     // MARK: - Reading
 
+    /// Reads on `queue`, then assigns on main. Callable only from main.
     func refresh() {
-        displays = Self.activeDisplays()
-        isMirrored = CGDisplayIsInMirrorSet(CGMainDisplayID()) != 0
-        isLidClosed = Self.readLidClosed()
-        isNightShiftOn = Self.readNightShift()
-        nightShiftStrength = Self.readNightShiftStrength()
-        isTrueToneAvailable = Self.readTrueToneAvailable()
-        isTrueToneOn = Self.readTrueTone()
+        read(skippingIfBusy: false)
     }
 
-    private static func activeDisplays() -> [DisplayInfo] {
+    private func read(skippingIfBusy: Bool) {
+        guard !isReading else {
+            if !skippingIfBusy { isRefreshPending = true }
+            return
+        }
+        isReading = true
+        // The dictionary is written on main, so it is copied here rather than
+        // read from the queue.
+        let external = Self.externalBrightness
+        let started = writeCount
+        queue.async { [weak self] in
+            let reading = Self.read(external: external)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isReading = false
+                // A read that a write overtook is dropped, so it asks for
+                // another, or with the popup closed and no timer running the
+                // list would stay stale.
+                if self.writeCount == started {
+                    self.apply(reading)
+                } else {
+                    self.isRefreshPending = true
+                }
+                if self.isRefreshPending {
+                    self.isRefreshPending = false
+                    self.read(skippingIfBusy: false)
+                }
+            }
+        }
+    }
+
+    private static func read(external: [CGDirectDisplayID: Float]) -> Reading {
+        Reading(
+            records: activeDisplayRecords(external: external),
+            isMirrored: CGDisplayIsInMirrorSet(CGMainDisplayID()) != 0,
+            isLidClosed: readLidClosed(),
+            isNightShiftOn: readNightShift(),
+            nightShiftStrength: readNightShiftStrength(),
+            isTrueToneAvailable: readTrueToneAvailable(),
+            isTrueToneOn: readTrueTone())
+    }
+
+    /// Assigns only what changed. Every `@Published` assignment redraws what
+    /// observes it, even with an equal value, so a blind assignment redrew the
+    /// popup once a second with nothing different on screen.
+    private func apply(_ reading: Reading) {
+        let named = reading.records.map { record in
+            DisplayInfo(
+                id: record.id, name: Self.name(of: record.id),
+                isBuiltIn: record.isBuiltIn, brightness: record.brightness,
+                resolution: record.resolution)
+        }
+        assign(\.displays, named)
+        assign(\.isMirrored, reading.isMirrored)
+        assign(\.isLidClosed, reading.isLidClosed)
+        assign(\.isNightShiftOn, reading.isNightShiftOn)
+        assign(\.nightShiftStrength, reading.nightShiftStrength)
+        assign(\.isTrueToneAvailable, reading.isTrueToneAvailable)
+        assign(\.isTrueToneOn, reading.isTrueToneOn)
+    }
+
+    private func assign<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<DisplayManager, Value>,
+        _ value: Value
+    ) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+    }
+
+    private static func activeDisplayRecords(
+        external: [CGDirectDisplayID: Float]
+    ) -> [DisplayRecord] {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0
         else { return [] }
@@ -143,11 +250,10 @@ final class DisplayManager: ObservableObject {
 
         return ids.map { id in
             let mode = CGDisplayCopyDisplayMode(id)
-            return DisplayInfo(
+            return DisplayRecord(
                 id: id,
-                name: name(of: id),
                 isBuiltIn: CGDisplayIsBuiltin(id) != 0,
-                brightness: brightness(of: id),
+                brightness: brightness(of: id, external: external),
                 resolution: CGSize(
                     width: mode?.width ?? 0, height: mode?.height ?? 0))
         }
@@ -178,7 +284,8 @@ final class DisplayManager: ObservableObject {
         return (value as? Bool) == true || (value as? Int) == 1
     }
 
-    /// The name macOS shows in System Settings, where it publishes one.
+    /// The name macOS shows in System Settings, where it publishes one. Main
+    /// thread only, `NSScreen.screens` is not safe to read from another.
     private static func name(of id: CGDirectDisplayID) -> String {
         let screen = NSScreen.screens.first {
             ($0.deviceDescription[
@@ -315,6 +422,7 @@ final class DisplayManager: ObservableObject {
     /// Written straight back rather than waiting for the next poll, so the
     /// slider does not spring back under the pointer.
     private func store(_ value: Float, on display: DisplayInfo) {
+        writeCount += 1
         guard let index = displays.firstIndex(where: { $0.id == display.id })
         else { return }
         displays[index] = DisplayInfo(
@@ -340,8 +448,10 @@ final class DisplayManager: ObservableObject {
     /// only answers over the cable, which costs a round trip and cannot be on
     /// the once-a-second poll, so the last reading is used and
     /// `readExternalBrightness` is what refreshes it.
-    private static func brightness(of id: CGDirectDisplayID) -> Float? {
-        if CGDisplayIsBuiltin(id) == 0 { return externalBrightness[id] }
+    private static func brightness(
+        of id: CGDirectDisplayID, external: [CGDirectDisplayID: Float]
+    ) -> Float? {
+        if CGDisplayIsBuiltin(id) == 0 { return external[id] }
         guard let get = getBrightnessFunction else { return nil }
         var value: Float = 0
         guard get(id, &value) == 0 else { return nil }
@@ -418,15 +528,17 @@ final class DisplayManager: ObservableObject {
         typealias SetEnabled = @convention(c) (AnyObject, Selector, Bool) -> Bool
         let implementation = unsafeBitCast(
             method_getImplementation(method), to: SetEnabled.self)
-        _ = implementation(client, Selector(("setEnabled:")), on)
+        nonisolated(unsafe) let unsafeClient = client
+        queue.async {
+            _ = implementation(unsafeClient, Selector(("setEnabled:")), on)
+        }
         // Believed straight away so the switch moves under the pointer, then
         // read back once the change has settled. Reading immediately catches
         // the old value.
+        writeCount += 1
         isNightShiftOn = on
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self else { return }
-            self.isNightShiftOn = Self.readNightShift()
-            self.nightShiftStrength = Self.readNightShiftStrength()
+            self?.refresh()
         }
     }
 
@@ -441,8 +553,12 @@ final class DisplayManager: ObservableObject {
         let implementation = unsafeBitCast(
             method_getImplementation(method), to: SetStrength.self)
         let clamped = min(1, max(0, value))
-        _ = implementation(
-            client, Selector(("setStrength:commit:")), clamped, true)
+        nonisolated(unsafe) let unsafeClient = client
+        queue.async {
+            _ = implementation(
+                unsafeClient, Selector(("setStrength:commit:")), clamped, true)
+        }
+        writeCount += 1
         nightShiftStrength = clamped
     }
 
@@ -500,13 +616,20 @@ final class DisplayManager: ObservableObject {
 
     func setTrueTone(_ on: Bool) {
         guard let client = Self.trueToneClient else { return }
-        guard GuardedKeyValue.write(on, forKey: "enabled", on: client) else {
+        // Checked here so the failure shows at once, the write itself joins
+        // the other display calls on `queue`.
+        guard client.responds(to: Selector(("setEnabled:"))) else {
             failure = "True Tone is not available on this system"
             return
         }
+        nonisolated(unsafe) let unsafeClient = client
+        queue.async {
+            GuardedKeyValue.write(on, forKey: "enabled", on: unsafeClient)
+        }
+        writeCount += 1
         isTrueToneOn = on
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            self?.isTrueToneOn = Self.readTrueTone()
+            self?.refresh()
         }
     }
 
