@@ -170,10 +170,12 @@ final class DisplayManager: ObservableObject {
             kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != 0 else { return false }
         defer { IOObjectRelease(root) }
+        // Taken once: each `takeRetainedValue()` releases, and a second one on
+        // the same value is a double release.
         let value = IORegistryEntryCreateCFProperty(
-            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
-        return (value?.takeRetainedValue() as? Bool) == true
-            || (value?.takeRetainedValue() as? Int) == 1
+            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue()
+        return (value as? Bool) == true || (value as? Int) == 1
     }
 
     /// The name macOS shows in System Settings, where it publishes one.
@@ -497,7 +499,10 @@ final class DisplayManager: ObservableObject {
 
     func setTrueTone(_ on: Bool) {
         guard let client = Self.trueToneClient else { return }
-        client.setValue(on, forKey: "enabled")
+        guard GuardedKeyValue.write(on, forKey: "enabled", on: client) else {
+            failure = "True Tone is not available on this system"
+            return
+        }
         isTrueToneOn = on
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             self?.isTrueToneOn = Self.readTrueTone()
@@ -506,17 +511,20 @@ final class DisplayManager: ObservableObject {
 
     private static func readTrueTone() -> Bool {
         guard let client = trueToneClient,
-            let value = client.value(forKey: "enabled") as? Bool
+            let value = GuardedKeyValue.read("enabled", of: client) as? Bool
         else { return false }
         return value
     }
 
     /// Only Macs with the sensor have it at all, so the row is left out rather
-    /// than drawn as a switch that cannot move.
+    /// than drawn as a switch that cannot move. A key a later macOS renamed
+    /// reads as unavailable, the same as a missing class.
     private static func readTrueToneAvailable() -> Bool {
         guard let client = trueToneClient else { return false }
-        let available = client.value(forKey: "available") as? Bool ?? false
-        let supported = client.value(forKey: "supported") as? Bool ?? false
+        let available =
+            GuardedKeyValue.read("available", of: client) as? Bool ?? false
+        let supported =
+            GuardedKeyValue.read("supported", of: client) as? Bool ?? false
         return available && supported
     }
 
