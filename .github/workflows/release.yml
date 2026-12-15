@@ -23,7 +23,7 @@ jobs:
     # archive's build provenance, which the tap's `Audit` job verifies.
     #
     # Everything below runs on a personal machine, so it must leave no trace:
-    # no software installed, no keychain added to the search list, no trust
+    # no software installed, no keychain left on the search list, no trust
     # setting changed.
     runs-on: stege-release
 
@@ -52,9 +52,11 @@ jobs:
       # macOS keeps the Accessibility grant across upgrades because the identity
       # does not change. Without one it falls back to an ad-hoc signature.
       #
-      # The keychain lives in the job's temporary directory and is never added
-      # to the user's search list, so it cannot change what any other app on
-      # the machine finds. `codesign --keychain` reads it directly, see `Sign`.
+      # The keychain lives in the job's temporary directory. On macOS 26.7.3
+      # `create-keychain` leaves it off the user's search list (measured
+      # 2026-12-15), and `codesign --keychain` then found no identity in it
+      # (v0.51.34). So it goes on the list for the one `codesign` call in
+      # `Sign` only.
       - name: Import signing certificate
         if: env.SIGNING_CERTIFICATE != ''
         run: |
@@ -80,7 +82,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         #
         # Unsigned here and signed in its own step. Xcode looks for the identity
-        # in the user's keychain search list, which this job leaves alone.
+        # in the user's keychain search list, which holds the job's keychain
+        # only during `Sign`.
         run: |
           set -o pipefail
           # Used when the machine has it, never installed for this job.
@@ -120,12 +123,32 @@ jobs:
               exit 1
             fi
             identity=(--sign "$fingerprint" --keychain "$SIGNING_KEYCHAIN")
+            # `-s` replaces the whole list, so the user's own keychains are
+            # read first and put back on exit, the login keychain included.
+            searched=()
+            while IFS= read -r path; do
+              path="${path#"${path%%[![:space:]]*}"}"
+              searched+=("${path//\"/}")
+            done < <(security list-keychains -d user)
+            trap 'security list-keychains -d user -s "${searched[@]}"' EXIT
+            security list-keychains -d user -s "$SIGNING_KEYCHAIN" "${searched[@]}"
           else
             identity=(--sign -)
           fi
-          codesign --force --options runtime --timestamp=none \
+          if ! codesign --force --options runtime --timestamp=none \
             --entitlements Stege/Stege.entitlements \
-            "${identity[@]}" "$app"
+            "${identity[@]}" "$app"; then
+            # Only facts about the job's own keychain, the log is public.
+            if [ -n "${SIGNING_KEYCHAIN:-}" ]; then
+              if security list-keychains -d user | grep -qF "$SIGNING_KEYCHAIN"; then
+                echo "The signing keychain is on the search list."
+              else
+                echo "The signing keychain is not on the search list."
+              fi
+              security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" | tail -n 1
+            fi
+            exit 1
+          fi
           codesign --verify --strict --verbose=2 "$app"
           codesign -dvv "$app" 2>&1 | grep -E '^(Authority|Signature)='
 
