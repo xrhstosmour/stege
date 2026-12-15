@@ -28,11 +28,13 @@ enum TrustedExecutable {
         guard
             let attributes = try? FileManager.default.attributesOfItem(
                 atPath: resolved),
-            let permissions = attributes[.posixPermissions] as? Int
+            let permissions = attributes[.posixPermissions] as? Int,
+            let owner = attributes[.ownerAccountID] as? NSNumber
         else {
             return false
         }
-        let groupOrWorldWritable = 0o022
-        return permissions & groupOrWorldWritable == 0
+        return ExecutablePermissions.areTrusted(
+            mode: permissions, ownerID: owner.uint32Value,
+            currentUserID: geteuid())
     }
 }
