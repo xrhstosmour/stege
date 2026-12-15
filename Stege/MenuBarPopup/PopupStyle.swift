@@ -117,10 +117,9 @@ struct PopupSeparator: View {
 
 /// Whether the row a view is drawn in is currently highlighted.
 ///
-/// `PopupRow` flips the whole row's foreground to white when the pointer is on
-/// it, because the highlight is the accent colour. Anything that wants to paint
-/// itself a colour of its own has to know about that or it paints accent on
-/// accent and disappears exactly when it is being reached for.
+/// For a row that shows something different while the pointer is on it, such
+/// as Bluetooth swapping a battery level for "Disconnect". The highlight is a
+/// soft wash, so colours need no change, only content does.
 private struct PopupRowHighlightKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -135,18 +134,15 @@ extension EnvironmentValues {
 /// The mark that says which item in a list is the one in use.
 ///
 /// Always laid out, shown or not, so a list does not shift sideways as the
-/// selection moves. White on a highlighted row, because the highlight is itself
-/// the accent colour and an accent tick on it is invisible exactly when the row
-/// is being reached for.
+/// selection moves.
 struct PopupSelectionMark: View {
     let isSelected: Bool
     var size: CGFloat = PopupStyle.captionSize
-    @Environment(\.isPopupRowHighlighted) private var isHighlighted
 
     var body: some View {
         Image(systemName: "checkmark")
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(isHighlighted ? Color.white : Color.accentColor)
+            .foregroundStyle(Color.accentColor)
             .opacity(isSelected ? 1 : 0)
             .frame(width: PopupStyle.iconColumn)
     }
@@ -162,19 +158,21 @@ private struct PopupRow: ViewModifier {
             .padding(.horizontal, PopupStyle.rowHorizontalPadding)
             .padding(.vertical, PopupStyle.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The accent colour, not a wash of white. A menu row under the
-            // pointer in macOS is selected, and says so in the colour the user
-            // picked; nine percent white read as a hint that something might
-            // happen rather than as the selection it is.
+            // The same soft wash the bar draws on hover, so a row in a popup
+            // behaves like the bar it hangs from. This was the accent colour,
+            // to match a selected macOS menu row, and the owner chose the
+            // wash after comparing the two side by side. The text keeps its
+            // own colour because the wash is too light to need a second one.
             .background(
                 RoundedRectangle(
                     cornerRadius: PopupStyle.rowRadius, style: .continuous
                 )
-                .fill(isHovered ? Color.accentColor : .clear)
+                .fill(isHovered ? BarStyle.hoverFill : .clear)
             )
-            .foregroundStyle(isHovered ? Color.white : Color.primary)
+            .foregroundStyle(Color.primary)
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
+            .animation(BarStyle.hoverAnimation, value: isHovered)
             .onTapGesture(perform: action)
     }
 }
