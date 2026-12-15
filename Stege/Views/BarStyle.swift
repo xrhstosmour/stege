@@ -67,6 +67,16 @@ enum BarStyle {
     /// the theme has them.
     static let inkInverse = Color("Foreground Outside Invert")
 
+    /// What a status mark says, as a pair of values per theme.
+    ///
+    /// The system's `.green`, `.orange`, `.red` and `.blue` are tuned for a
+    /// dark surface and wash out on the light theme's `#F0F1F2`, so each has a
+    /// darker value for light and the system's own for dark.
+    static let positive = Color("Positive")
+    static let caution = Color("Caution")
+    static let critical = Color("Critical")
+    static let info = Color("Info")
+
     /// The wash under a bar item the pointer is on.
     ///
     /// Not the accent colour. macOS lights a menu bar title with a neutral
