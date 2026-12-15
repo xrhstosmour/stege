@@ -31,10 +31,9 @@ struct RevealWidget: View {
 
     /// Three points more than a glyph.
     ///
-    /// An application icon is square artwork with its own padding baked in,
-    /// so at the glyph's own point size it draws visibly smaller than the
-    /// symbols beside it: an SF Symbol at 15 points puts 15 points of ink on
-    /// the screen, a 15 point application icon rather less.
+    /// Before the transparent margin was cropped off in `MenuBarExtrasReader`,
+    /// the artwork filled about 15 points of this 18 point box. Keeping 18 now
+    /// makes the tile itself bigger without changing how wide the row is.
     var iconSize: CGFloat {
         CGFloat(config["icon-size"]?.intValue ?? Int(BarStyle.glyphSize) + 3)
     }

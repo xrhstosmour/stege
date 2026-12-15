@@ -204,7 +204,8 @@ final class MenuBarExtrasReader: ObservableObject {
     /// scale.
     ///
     /// 64 points rather than the 18 the bar draws, so a larger `icon-size`
-    /// still has pixels to work with.
+    /// still has pixels to work with. The transparent margin macOS 26 icons
+    /// carry is cut off, so the tile fills the box it is drawn in.
     private static func flattenedIcon(
         for application: NSRunningApplication
     ) -> NSImage? {
@@ -213,15 +214,62 @@ final class MenuBarExtrasReader: ObservableObject {
         if let cached = iconCache.object(forKey: key) { return cached }
         guard let icon = application.icon else { return nil }
 
-        let size = NSSize(width: 64, height: 64)
-        let flat = NSImage(size: size)
-        flat.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        icon.draw(in: NSRect(origin: .zero, size: size))
-        flat.unlockFocus()
-
+        let flat = flatten(icon)
         iconCache.setObject(flat, forKey: key)
         return flat
+    }
+
+    /// Rasterised at twice the 64 points, so the crop below works in whole
+    /// pixels of what the bar will scale, and trimmed to the opaque area.
+    ///
+    /// `IconCrop` says why. The bounds are read from the alpha channel here,
+    /// once, and the trimmed bitmap is what gets cached, so drawing never
+    /// measures anything.
+    private static func flatten(_ icon: NSImage) -> NSImage {
+        let pixels = 128
+        guard
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        else { return icon }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        icon.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        NSGraphicsContext.restoreGraphicsState()
+
+        let canvas = CGSize(width: pixels, height: pixels)
+        let crop = IconCrop.square(canvas: canvas, opaque: opaqueBounds(of: bitmap))
+        guard let image = bitmap.cgImage?.cropping(to: crop) else { return icon }
+        // Points are half the pixels, as the 64 point canvas this replaced.
+        return NSImage(
+            cgImage: image,
+            size: NSSize(width: crop.width / 2, height: crop.height / 2))
+    }
+
+    /// The smallest rectangle, in pixels from the top left, holding every pixel
+    /// whose alpha passes `IconCrop.alphaThreshold`, or nil when none does.
+    private static func opaqueBounds(of bitmap: NSBitmapImageRep) -> CGRect? {
+        guard let data = bitmap.bitmapData else { return nil }
+        var minX = bitmap.pixelsWide, maxX = -1
+        var minY = bitmap.pixelsHigh, maxY = -1
+        for y in 0..<bitmap.pixelsHigh {
+            let row = data + y * bitmap.bytesPerRow
+            for x in 0..<bitmap.pixelsWide
+            where row[x * bitmap.samplesPerPixel + 3] > IconCrop.alphaThreshold {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= 0 else { return nil }
+        return CGRect(
+            x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
     /// One rasterisation per application, for the same reason as `glyphCache`.
