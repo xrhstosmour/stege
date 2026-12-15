@@ -19,6 +19,16 @@ enum TOMLWriter {
             : settingAtTopLevel(original, key: key, rawValue: rawValue)
     }
 
+    /// Same, with the value worked out from the text being edited. For a value
+    /// that depends on what the file holds now, such as an entry added to a
+    /// list, so it is built from the current text and not from a copy of it
+    /// taken earlier.
+    static func setting(
+        _ original: String, key: String, rawValue: (String) -> String
+    ) -> String {
+        setting(original, key: key, rawValue: rawValue(original))
+    }
+
     private static func settingInTable(
         _ original: String, key: String, rawValue: String
     ) -> String {
@@ -110,7 +120,7 @@ enum TOMLWriter {
     /// What the line assigns to `key`, or nil when the line is not that
     /// assignment. Anchored at the start of the line, which is what keeps a
     /// commented-out `# hidden = []` from being taken for the real thing.
-    private static func value(of key: String, in line: String) -> String? {
+    static func value(of key: String, in line: String) -> String? {
         let pattern = "^\(NSRegularExpression.escapedPattern(for: key))\\s*="
         guard let match = line.range(of: pattern, options: .regularExpression)
         else { return nil }
@@ -123,7 +133,7 @@ enum TOMLWriter {
     /// Brackets inside a string do not count, so a name holding one cannot
     /// swallow the rest of the file, and neither does anything after a `#`,
     /// which is a comment.
-    private static func depthChange(in text: String) -> Int {
+    static func depthChange(in text: String) -> Int {
         var depth = 0
         var insideString = false
         var escaped = false

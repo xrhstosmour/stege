@@ -108,8 +108,8 @@ struct RevealWidget: View {
             return
         }
         ConfigManager.shared.updateConfigValue(
-            key: "widgets.default.reveal.hidden",
-            rawValue: RevealFilter.tomlArray(hidden + [entry]))
+            key: RevealFilter.hiddenKey,
+            rawValue: { RevealFilter.hidden(adding: entry, to: $0) })
     }
 
     private func entry(for item: MenuBarExtraItem) -> String? {

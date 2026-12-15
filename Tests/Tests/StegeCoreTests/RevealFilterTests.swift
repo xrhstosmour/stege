@@ -101,6 +101,22 @@ struct RevealFilterTests {
         #expect(RevealFilter.tomlArray([]) == "[]")
     }
 
+    @Test func hidingAddsToTheListInTheText() {
+        let text = "[widgets.default.reveal]\nhidden = [\"Dropbox\"]\n"
+        #expect(
+            RevealFilter.hidden(adding: "com.1password.1password", to: text)
+                == "[\"Dropbox\", \"com.1password.1password\"]")
+        #expect(
+            RevealFilter.hidden(adding: "Dropbox", to: "") == "[\"Dropbox\"]")
+    }
+
+    @Test func anEntryAlreadyThereIsNotAddedTwice() {
+        let text = "[widgets.default.reveal]\nhidden = [\"dropbox.app\"]\n"
+        #expect(
+            RevealFilter.hidden(adding: "Dropbox", to: text)
+                == "[\"dropbox.app\"]")
+    }
+
     /// A name can hold a quote. Writing it unescaped would leave the whole
     /// configuration file unparseable.
     @Test func aQuoteInANameIsEscaped() {
