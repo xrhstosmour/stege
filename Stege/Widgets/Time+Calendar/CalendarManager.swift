@@ -12,6 +12,9 @@ final class CalendarManager: ObservableObject {
 
     @Published var todaysEvents: [EKEvent] = []
     @Published var tomorrowsEvents: [EKEvent] = []
+    /// Published so a popup that is open when the person answers the prompt,
+    /// or changes the setting, stops showing the old answer.
+    @Published private(set) var access = CalendarManager.currentAccess()
     private let eventStore = EKEventStore()
     private var timer: Timer?
     private var storeObserver: NSObjectProtocol?
@@ -23,6 +26,24 @@ final class CalendarManager: ObservableObject {
     /// Whether the store can be read without asking for anything.
     var isAuthorized: Bool {
         EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    }
+
+    private static func currentAccess() -> CalendarAccess {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: return .undetermined
+        case .fullAccess: return .readWrite
+        case .writeOnly: return .writeOnly
+        // Includes the pre-macOS 14 `authorized`, which no longer occurs on
+        // the deployment target, so failing closed is the safe reading.
+        default: return .denied
+        }
+    }
+
+    /// Only assigns on a change, since a `@Published` write notifies even when
+    /// the value is the same and every observing view would redraw each tick.
+    private func updateAccess() {
+        let current = Self.currentAccess()
+        if access != current { access = current }
     }
 
     deinit {
@@ -54,6 +75,7 @@ final class CalendarManager: ObservableObject {
     }
 
     private func refresh() {
+        updateAccess()
         fetchTodaysEvents()
         fetchTomorrowsEvents()
     }
@@ -87,6 +109,9 @@ final class CalendarManager: ObservableObject {
     /// as long as the request is outstanding is what lets the prompt appear,
     /// and it reverts whether the person allows or denies.
     func requestAccessIfNeeded() {
+        // Every time a popup opens, so a change made in System Settings while
+        // it was closed shows without waiting for the next minute tick.
+        updateAccess()
         guard EKEventStore.authorizationStatus(for: .event) == .notDetermined
         else { return }
         NSApp.setActivationPolicy(.regular)
@@ -94,6 +119,9 @@ final class CalendarManager: ObservableObject {
         eventStore.requestFullAccessToEvents { [weak self] granted, error in
             DispatchQueue.main.async {
                 NSApp.setActivationPolicy(.accessory)
+                // Before the guard, so a refusal also moves `access` off
+                // `undetermined` and the popup can say so.
+                self?.updateAccess()
                 guard granted, error == nil else { return }
                 self?.refresh()
             }
@@ -208,6 +236,21 @@ extension CalendarManager {
             .sorted {
                 ($0.source.title, $0.title) < ($1.source.title, $1.title)
             }
+    }
+
+    /// The calendars the add form can offer. Usually `writableCalendars`.
+    ///
+    /// Under write-only access it falls back to the default calendar for new
+    /// events alone, because what `calendars(for:)` returns to a caller that
+    /// may not read events has not been measured here. An empty list means
+    /// there is nothing to add to, and the add action stays hidden.
+    var addableCalendars: [EKCalendar] {
+        let calendars = writableCalendars
+        if !calendars.isEmpty { return calendars }
+        guard let fallback = eventStore.defaultCalendarForNewEvents,
+            fallback.allowsContentModifications
+        else { return [] }
+        return [fallback]
     }
 
     /// The calendar new events default to, which is the one macOS itself

@@ -9,7 +9,7 @@ import SwiftUI
 /// nothing to navigate with. This holds the visible month and the selected day
 /// as state instead.
 struct CalendarMonthView: View {
-    let calendarManager: CalendarManager
+    @ObservedObject var calendarManager: CalendarManager
 
     @EnvironmentObject var configProvider: ConfigProvider
     private var calendarConfig: ConfigData? {
@@ -60,6 +60,9 @@ struct CalendarMonthView: View {
             .onAppear(perform: reload)
             .onChange(of: selectedDate) { _, _ in reloadEvents() }
             .onChange(of: visibleMonth) { _, _ in reload() }
+            // Granting access while the popup is open makes the events
+            // readable, but nothing else here would ask for them again.
+            .onChange(of: calendarManager.access) { _, _ in reload() }
     }
 
     private var content: some View {
@@ -213,11 +216,18 @@ struct CalendarMonthView: View {
             Text(selectedDayTitle)
                 .font(.system(size: 12, weight: .semibold))
             Spacer(minLength: 8)
-            AddEventButton(isCancelling: isAddingEvent) {
-                isAddingEvent.toggle()
-                saveFailed = false
-                if isAddingEvent, newEventCalendar == nil {
-                    newEventCalendar = calendarManager.defaultCalendar
+            // Write-only access can add events, so this stays for it. Without
+            // any write access, or without a calendar to put the event in,
+            // saving could only fail.
+            if calendarManager.access.canWrite,
+                !calendarManager.addableCalendars.isEmpty
+            {
+                AddEventButton(isCancelling: isAddingEvent) {
+                    isAddingEvent.toggle()
+                    saveFailed = false
+                    if isAddingEvent, newEventCalendar == nil {
+                        newEventCalendar = calendarManager.defaultCalendar
+                    }
                 }
             }
         }
@@ -238,7 +248,9 @@ struct CalendarMonthView: View {
 
     @ViewBuilder
     private var eventList: some View {
-        if events.isEmpty {
+        if calendarManager.access.showsNotice {
+            accessOffNotice
+        } else if events.isEmpty {
             Text("Nothing scheduled")
                 .font(.system(size: 12))
                 .opacity(0.5)
@@ -264,6 +276,44 @@ struct CalendarMonthView: View {
                 rows
             }
         }
+    }
+
+    /// Shown in place of the list when Stege cannot read the calendar. An
+    /// empty list reads as a free day, which is wrong then, so this says why
+    /// it is empty and where to change it. Write-only access gets its own
+    /// wording because the person did allow something.
+    @ViewBuilder
+    private var accessOffNotice: some View {
+        let isWriteOnly = calendarManager.access == .writeOnly
+        VStack(alignment: .leading, spacing: PopupStyle.rowSpacing) {
+            VStack(alignment: .leading, spacing: 4) {
+                Image(systemName: "lock")
+                    .font(.system(size: PopupStyle.bodySize))
+                    .opacity(0.6)
+                Text(
+                    isWriteOnly
+                        ? "Stege can add events but not read them"
+                        : "Calendar access is off")
+                    .font(.system(size: PopupStyle.bodySize, weight: .medium))
+                Text(
+                    isWriteOnly
+                        ? "Allow full access in Privacy & Security to see today's events here."
+                        : "Allow Stege in Privacy & Security to see today's events here."
+                )
+                .font(.system(size: PopupStyle.captionSize))
+                .opacity(0.6)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .popupStaticRow()
+            PopupSettingsRow(
+                title: "Open Privacy & Security", symbol: "lock.shield"
+            ) {
+                openSettings(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+                )
+            }
+        }
+        .padding(.bottom, 6)
     }
 
     private func eventRow(_ event: EKEvent) -> some View {
@@ -316,7 +366,7 @@ struct CalendarMonthView: View {
                     // Grouped by account, so two calendars called Personal from
                     // different providers are still tellable apart.
                     Picker("", selection: $newEventCalendar) {
-                        ForEach(calendarManager.writableCalendars, id: \.calendarIdentifier) {
+                        ForEach(calendarManager.addableCalendars, id: \.calendarIdentifier) {
                             calendar in
                             Text("\(calendar.source.title) · \(calendar.title)")
                                 .tag(calendar as EKCalendar?)
