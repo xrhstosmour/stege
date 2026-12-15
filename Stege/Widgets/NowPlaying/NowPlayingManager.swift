@@ -215,9 +215,10 @@ final class NowPlayingProvider {
         var reason: String?
         var answers: [NowPlayingSong] = []
         for app in MusicApp.allCases where isAppRunning(app) {
-            if let song = fetchNowPlaying(from: app) {
+            let reading = read(app)
+            if let song = reading.song {
                 answers.append(song)
-            } else if let error = lastError {
+            } else if let error = reading.errorNumber {
                 reason = reason ?? describe(error, from: app)
             }
         }
@@ -252,12 +253,23 @@ final class NowPlayingProvider {
 
     /// Returns the now playing song for a specific music application.
     private static func fetchNowPlaying(from app: MusicApp) -> NowPlayingSong? {
-        guard let output = runAppleScript(app.nowPlayingScript),
-            output != "stopped"
-        else {
-            return nil
+        read(app).song
+    }
+
+    /// One read of a music application, with the error number of that same
+    /// run. The number travels with the result because a shared "last error"
+    /// is overwritten by whichever thread runs next, so a caller could be
+    /// handed another application's error, or read it mid-write.
+    private static func read(_ app: MusicApp) -> (
+        song: NowPlayingSong?, errorNumber: Int?
+    ) {
+        let result = execute(app.nowPlayingScript)
+        guard let output = result.output, output != "stopped" else {
+            return (nil, result.errorNumber)
         }
-        return NowPlayingSong(application: app.rawValue, from: output)
+        return (
+            NowPlayingSong(application: app.rawValue, from: output), nil
+        )
     }
 
     /// Checks if the specified music application is currently running.
@@ -285,14 +297,19 @@ final class NowPlayingProvider {
         return script
     }
 
-    /// The error number from the last run, or nil if it succeeded.
-    private static var lastError: Int?
-
     /// Executes the provided AppleScript and returns the trimmed result.
     @discardableResult
     static func runAppleScript(_ script: String) -> String? {
+        execute(script).output
+    }
+
+    /// Runs the script and returns its output, or the `AppleScript` error
+    /// number when it failed.
+    private static func execute(_ script: String) -> (
+        output: String?, errorNumber: Int?
+    ) {
         guard let appleScript = compiledScript(for: script) else {
-            return nil
+            return (nil, nil)
         }
         // `NSAppleScript` is not thread safe, and the cached instance is now
         // shared across calls, so execution has to be serialised too.
@@ -301,12 +318,12 @@ final class NowPlayingProvider {
         var error: NSDictionary?
         let outputDescriptor = appleScript.executeAndReturnError(&error)
         if let error {
-            lastError = error[NSAppleScript.errorNumber] as? Int ?? 0
-            return nil
+            return (nil, error[NSAppleScript.errorNumber] as? Int ?? 0)
         }
-        lastError = nil
-        return outputDescriptor.stringValue?.trimmingCharacters(
-            in: .whitespacesAndNewlines)
+        return (
+            outputDescriptor.stringValue?.trimmingCharacters(
+                in: .whitespacesAndNewlines), nil
+        )
     }
 
     /// The application the transport should act on.
