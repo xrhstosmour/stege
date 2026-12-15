@@ -121,12 +121,15 @@ struct CalendarMonthView: View {
     private func stepButton(
         _ symbol: String, help: String, action: @escaping () -> Void
     ) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 10, weight: .semibold))
-            .frame(width: 20, height: 20)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: action)
-            .help(help)
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func step(_ months: Int) {
