@@ -252,12 +252,18 @@ struct NetworkPopup: View {
             .focused($passwordFocused)
             .onSubmit { submit(network) }
 
-            Image(systemName: isPasswordVisible ? "eye.slash" : "eye")
-                .font(.system(size: 11))
-                .opacity(0.6)
-                .contentShape(Rectangle())
-                .onTapGesture { isPasswordVisible.toggle() }
-                .help(isPasswordVisible ? "Hide the password" : "Show the password")
+            Button {
+                isPasswordVisible.toggle()
+            } label: {
+                Image(systemName: isPasswordVisible ? "eye.slash" : "eye")
+                    .font(.system(size: 11))
+                    .opacity(0.6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isPasswordVisible ? "Hide the password" : "Show the password")
+            .accessibilityLabel(
+                isPasswordVisible ? "Hide the password" : "Show the password")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
